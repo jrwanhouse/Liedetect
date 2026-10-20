@@ -50,7 +50,7 @@ Nao abra {predicoes}: ela contem as respostas do sistema e quebraria a codificac
 
 
 def _eh_amostravel(r):
-    return not r.calibrando and r.landmarks is not None
+    return not r.calibrando and r.landmarks is not None and not r.rosto_virado
 
 
 def _score(r, au):

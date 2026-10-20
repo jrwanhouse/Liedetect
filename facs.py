@@ -1,8 +1,9 @@
 """Deteccao de Action Units (FACS) e de emocoes (EMFACS) com o MediaPipe FaceLandmarker.
 
-As AUs faciais vem dos 52 blendshapes do modelo; as AUs de cabeca (51-58) da geometria
-dos landmarks. Os primeiros CALIBRACAO_SEGUNDOS de rosto visivel definem a linha de base
-neutra do sujeito, que e descontada de todos os valores.
+As AUs faciais vem dos 52 blendshapes do modelo, suavizados no tempo (filtro One-Euro); as AUs
+de cabeca (51-58) da rotacao 3D da matriz de transformacao facial. Os primeiros
+CALIBRACAO_SEGUNDOS de rosto em repouso definem a linha de base neutra do sujeito, que e
+descontada de todos os valores.
 """
 import csv
 import json
@@ -23,6 +24,20 @@ MODELO_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/fa
 MODELO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "face_landmarker.task")
 
 CALIBRACAO_SEGUNDOS = 1.0
+# Frames com algum destes blendshapes (brutos) acima do valor nao entram na calibracao:
+# fala, sorriso, piscada ou sobrancelha erguida nao sao o rosto neutro
+CALIBRACAO_REJEITA = {"jawOpen": 0.3, "mouthSmileLeft": 0.4, "mouthSmileRight": 0.4,
+                      "eyeBlinkLeft": 0.5, "eyeBlinkRight": 0.5, "browInnerUp": 0.5}
+# Espera por frames em repouso ate este multiplo da calibracao; depois usa o que tiver
+CALIBRACAO_ESPERA_MAX = 5
+# Filtro One-Euro nos blendshapes (ajustado em video real: ~35% menos oscilacao no limiar,
+# e um degrau chega a 75% do valor no primeiro frame, preservando microexpressoes)
+SUAVIZACAO_CORTE_HZ = 1.5
+SUAVIZACAO_BETA = 3.0
+# Histerese: AU ativa so desliga quando o score cai abaixo desta fracao do limiar
+HISTERESE_MEDIAPIPE = 0.7
+# Rosto alem disto (graus, absolutos) degrada os blendshapes: as AUs faciais sao suspensas
+ROSTO_VIRADO_YAW, ROSTO_VIRADO_PITCH = 30.0, 25.0
 
 # AU -> (nome, blendshape base, tem lado esquerdo/direito)
 AUS_BLENDSHAPE = {
@@ -226,6 +241,7 @@ class Resultado:
     alertas: list = field(default_factory=list)
     novos_pontos: list = field(default_factory=list)   # pontos de atencao
     pontos_ativos: list = field(default_factory=list)  # descricoes dos pontos em curso
+    rosto_virado: bool = False  # pose extrema: so as AUs de cabeca foram medidas
 
 
 def criar_detector():
@@ -239,13 +255,15 @@ def criar_detector():
         num_faces=1,
         min_face_detection_confidence=0.7,
         output_face_blendshapes=True,
+        output_facial_transformation_matrixes=True,
     )
     return vision.FaceLandmarker.create_from_options(opcoes)
 
 
 def intensidade(score, limiar, teto=1.0):
+    """Letra A..E; abaixo do limiar (AU mantida pela histerese) vale A."""
     passo = (teto - limiar) / 5
-    return "ABCDE"[min(4, int((score - limiar) / passo + 1e-9))]  # 1e-9: 0.6-0.2 nao da 0.4 exato
+    return "ABCDE"[max(0, min(4, int((score - limiar) / passo + 1e-9)))]  # 1e-9: 0.6-0.2 nao da 0.4 exato
 
 
 def num_au(token):
@@ -302,6 +320,51 @@ def _pose(lm, w, h, indices=POSE_MEDIAPIPE):
     return np.array([yaw, pitch, roll, largura])
 
 
+def _pose_matriz(matriz):
+    """(yaw, pitch, roll em graus, 1/distancia) da matriz de transformacao facial do MediaPipe.
+
+    Mesmos sinais de _pose (conferido em video real): yaw > 0 e a cabeca virada para a esquerda
+    do sujeito, pitch > 0 para baixo, e o ultimo termo cresce quando o rosto se aproxima, como a
+    largura do rosto em _pose. Nao depende da expressao nem da perspectiva da imagem.
+    """
+    m = np.asarray(matriz, dtype=float)
+    r = m[:3, :3]
+    yaw = math.degrees(math.asin(float(np.clip(-r[2, 0], -1.0, 1.0))))
+    pitch = math.degrees(math.atan2(r[2, 1], r[2, 2]))
+    roll = -math.degrees(math.atan2(r[1, 0], r[0, 0]))
+    return np.array([yaw, pitch, roll, 1.0 / max(abs(m[2, 3]), 1e-6)])
+
+
+# Desvio (yaw, pitch, roll) que vale o limiar 0.4 em cada medida de pose
+LIMITES_POSE_2D = (0.08, 0.08, 8.0)  # razoes da geometria 2D e graus de roll
+LIMITES_POSE_3D = (6.0, 8.0, 8.0)    # graus; equivalentes aos 2D nos videos de ajuste
+
+
+class FiltroOneEuro:
+    """Filtro One-Euro (Casiez et al., 2012) sobre um vetor: suaviza muito com o sinal parado
+    e pouco em movimento rapido, entao tira o tremor sem atrasar o inicio das expressoes."""
+
+    def __init__(self, fps, corte_hz=SUAVIZACAO_CORTE_HZ, beta=SUAVIZACAO_BETA, corte_derivada_hz=1.0):
+        self.te = 1.0 / fps
+        self.corte_hz, self.beta, self.corte_derivada_hz = corte_hz, beta, corte_derivada_hz
+        self.x = self.dx = None
+
+    def _alfa(self, corte):
+        return 1.0 / (1.0 + 1.0 / (2 * math.pi * corte * self.te))
+
+    def reiniciar(self):
+        self.x = self.dx = None
+
+    def __call__(self, x):
+        x = np.asarray(x, dtype=float)
+        if self.x is None:
+            self.x, self.dx = x, np.zeros_like(x)
+            return x
+        self.dx = self.dx + self._alfa(self.corte_derivada_hz) * ((x - self.x) / self.te - self.dx)
+        self.x = self.x + self._alfa(self.corte_hz + self.beta * np.abs(self.dx)) * (x - self.x)
+        return self.x
+
+
 def _escala(delta, limite):
     """Converte um desvio de pose em score 0..1; vale 0.4 (limiar) quando delta == limite."""
     return min(1.0, abs(delta) / (limite * 2.5))
@@ -315,6 +378,8 @@ class AnalisadorBase:
     """
     detector = MEDIAPIPE
     malha = MALHA_MEDIAPIPE
+    limites_pose = LIMITES_POSE_2D
+    histerese = 1.0  # 1 = sem histerese
 
     def __init__(self, fps, espelhado=False, calibracao_segundos=CALIBRACAO_SEGUNDOS):
         """espelhado=True para video de webcam em modo selfie (imagem invertida horizontalmente)."""
@@ -332,6 +397,7 @@ class AnalisadorBase:
         self.episodios = []
         self.atencao = DetectorAtencao(fps)
         self._piscou = False
+        self._ativas = set()  # AUs ativas no frame anterior (histerese)
 
     def finalizar(self):
         """Fecha os episodios em aberto no fim do video; retorna os ultimos pontos de atencao."""
@@ -359,6 +425,8 @@ class AnalisadorBase:
                         malha=self.malha)
         self._piscou = False
         self._medir(frame_bgr, frame_idx, res)
+        if res.landmarks is None:
+            self._ativas = set()
 
         res.novos_episodios, fechados = self._atualizar_episodios(res, tempo)
         res.novos_pontos, res.pontos_ativos = self.atencao.atualizar(res, self._piscou, fechados)
@@ -396,29 +464,34 @@ class AnalisadorBase:
         """AU51-58 pelo desvio em relacao a pose neutra da calibracao."""
         d_yaw, d_pitch, d_roll = pose[:3] - self.base_pose[:3]
         razao_largura = pose[3] / self.base_pose[3]
-        s[51 if d_yaw > 0 else 52] = _escala(d_yaw, 0.08)
-        s[53 if d_pitch < 0 else 54] = _escala(d_pitch, 0.08)
-        s[55 if d_roll > 0 else 56] = _escala(d_roll, 8.0)
-        if abs(d_yaw) < 0.08:
+        lim_yaw, lim_pitch, lim_roll = self.limites_pose
+        s[51 if d_yaw > 0 else 52] = _escala(d_yaw, lim_yaw)
+        s[53 if d_pitch < 0 else 54] = _escala(d_pitch, lim_pitch)
+        s[55 if d_roll > 0 else 56] = _escala(d_roll, lim_roll)
+        if abs(d_yaw) < lim_yaw:
             if razao_largura > 1:
                 s[57] = _escala(razao_largura - 1, 0.15)
             else:
                 s[58] = _escala(1 - razao_largura, 0.13)
 
     def _limiarizar(self, s, lados):
-        """Scores -> AUs ativas, com intensidade e lado quando unilateral."""
+        """Scores -> AUs ativas, com intensidade e lado quando unilateral.
+
+        Com histerese, uma AU ja ativa so desliga abaixo de histerese * limiar.
+        """
         limiares, base = _LIMIARES_ATIVOS[self.detector], _LIMIAR_BASE[self.detector]
         aus = {}
         for num, score in s.items():
             limiar = limiares.get(num, base)
-            if score < limiar:
+            corte = limiar * self.histerese if num in self._ativas else limiar
+            if score < corte:
                 continue
             lado = ""
             if num in lados:
                 e, d = lados[num]
-                if e >= limiar and d < limiar * 0.5:
+                if e >= corte and d < limiar * 0.5:
                     lado = "L"
-                elif d >= limiar and e < limiar * 0.5:
+                elif d >= corte and e < limiar * 0.5:
                     lado = "R"
             if num == 46 and not lado:
                 continue  # os dois olhos meio fechados nao e piscadela
@@ -426,6 +499,7 @@ class AnalisadorBase:
             if num == 26 and 27 in limiares:  # a AU26 vai ate onde comeca a AU27
                 teto = limiares[27]
             aus[num] = AU(score, intensidade(score, limiar, teto), lado)
+        self._ativas = set(aus)
         return aus
 
 
@@ -455,13 +529,26 @@ class AnalisadorBase:
 
 
 class AnalisadorFACS(AnalisadorBase):
-    """AUs pelos blendshapes do MediaPipe FaceLandmarker."""
+    """AUs pelos blendshapes do MediaPipe FaceLandmarker.
+
+    Os blendshapes passam pelo filtro One-Euro antes da linha de base; a calibracao so usa
+    frames em repouso (CALIBRACAO_REJEITA); a pose vem da matriz 3D do modelo (ou da geometria
+    2D, se o modelo nao a devolver).
+
+    Uma linha de base movel (percentil baixo da janela) foi testada e descartada: durante a fala
+    ela fica abaixo do neutro e infla AU23/AU28/AU7 (ex.: AU23 de 4% para 44% dos frames).
+    """
+    histerese = HISTERESE_MEDIAPIPE
 
     def __init__(self, fps, espelhado=False, calibracao_segundos=CALIBRACAO_SEGUNDOS):
         super().__init__(fps, espelhado, calibracao_segundos)
         self.detector_mp = criar_detector()
-        self._amostras_bs = []
-        self.base_bs = None
+        self.filtro = FiltroOneEuro(fps)
+        self._chaves = None           # ordem dos blendshapes nos vetores
+        self._amostras_cal = []       # (blendshapes, pose) de todo frame da calibracao
+        self._amostras_quietas = []   # so os frames em repouso
+        self.base_bs = None           # linha de base {blendshape: valor}
+        self._pose_3d = None          # decidido no primeiro rosto: a matriz 3D veio?
 
     def close(self):
         self.detector_mp.close()
@@ -469,29 +556,67 @@ class AnalisadorFACS(AnalisadorBase):
     def calibrado(self):
         return self.base_bs is not None
 
+    def _medir_pose(self, r, lm, w, h):
+        """Pose do frame; None se o modo 3D esta ativo e a matriz faltou."""
+        matrizes = getattr(r, "facial_transformation_matrixes", None)
+        if self._pose_3d is None:
+            self._pose_3d = bool(matrizes)
+            if self._pose_3d:
+                self.limites_pose = LIMITES_POSE_3D
+        if self._pose_3d:
+            return _pose_matriz(matrizes[0]) if matrizes else None
+        return _pose(lm, w, h)
+
+    def _rosto_virado(self, pose):
+        """Pose absoluta extrema (so no modo 3D, que mede angulos reais)."""
+        return bool(self._pose_3d and pose is not None
+                    and (abs(pose[0]) > ROSTO_VIRADO_YAW or abs(pose[1]) > ROSTO_VIRADO_PITCH))
+
     def _medir(self, frame_bgr, frame_idx, res):
         h, w = frame_bgr.shape[:2]
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         r = self.detector_mp.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb),
                                               int(res.tempo * 1000))
         if not r.face_landmarks:
+            self.filtro.reiniciar()  # sem rosto: nao mistura com o proximo que aparecer
             return
         lm = r.face_landmarks[0]
-        bs = {c.category_name: c.score for c in r.face_blendshapes[0]}
-        pose = _pose(lm, w, h)
+        bruto = {c.category_name: c.score for c in r.face_blendshapes[0]}
+        if self._chaves is None:
+            self._chaves = list(bruto)
+        vetor = self.filtro([bruto.get(k, 0.0) for k in self._chaves])
+        bs = dict(zip(self._chaves, vetor.tolist()))
+        pose = self._medir_pose(r, lm, w, h)
+        virado = self._rosto_virado(pose)
         res.landmarks = lm
+        res.rosto_virado = virado
         if self.base_bs is None:
-            self._calibrar(bs, pose)
+            if pose is not None:
+                self._calibrar(bs, pose, virado)
+            return
+        res.aus, res.scores = self._calcular_aus(bs, pose, virado)
+        res.emocoes = classificar_emocoes(res.aus)
+
+    def _calibrar(self, bs, pose, virado):
+        """Acumula o neutro; termina com frames_calibracao frames em repouso ou, no limite de
+        espera, com os em repouso que houver (ou todos, se forem poucos)."""
+        self._amostras_cal.append((bs, pose))
+        if not virado and all(bs.get(k, 0.0) <= v for k, v in CALIBRACAO_REJEITA.items()):
+            self._amostras_quietas.append((bs, pose))
+        n = self.frames_calibracao
+        if len(self._amostras_quietas) >= n:
+            amostras = self._amostras_quietas
+        elif len(self._amostras_cal) >= n * CALIBRACAO_ESPERA_MAX:
+            poucas = len(self._amostras_quietas) < max(1, n // 3)
+            amostras = self._amostras_cal if poucas else self._amostras_quietas
         else:
-            res.aus, res.scores = self._calcular_aus(bs, pose)
-            res.emocoes = classificar_emocoes(res.aus)
+            return
+        base = np.median([[a[k] for k in self._chaves] for a, _ in amostras], axis=0)
+        self.base_bs = dict(zip(self._chaves, base.tolist()))
+        self.base_pose = np.median([p for _, p in amostras], axis=0)
+        self._amostras_cal, self._amostras_quietas = [], []
 
-    def _calibrar(self, bs, pose):
-        self._amostras_bs.append(bs)
-        if self._calibrar_pose(pose):
-            self.base_bs = {k: float(np.median([a[k] for a in self._amostras_bs])) for k in bs}
-
-    def _calcular_aus(self, bs_bruto, pose):
+    def _calcular_aus(self, bs_bruto, pose, virado=False):
         bs = {k: max(0.0, (v - self.base_bs[k]) / (1 - self.base_bs[k])) if self.base_bs[k] < 1 else 0.0
               for k, v in bs_bruto.items()}
         s, lados = {}, {}
@@ -528,7 +653,11 @@ class AnalisadorFACS(AnalisadorBase):
             s[63] = (bs["eyeLookUpLeft"] + bs["eyeLookUpRight"]) / 2
             s[64] = (bs["eyeLookDownLeft"] + bs["eyeLookDownRight"]) / 2
 
-        self._cabeca(pose, s)
+        if virado:  # blendshapes nao confiaveis: so a cabeca e medida
+            s = {au: v for au, v in s.items() if 51 <= au <= 58}
+            lados = {}
+        if pose is not None:
+            self._cabeca(pose, s)
         return self._limiarizar(s, lados), s
 
 
@@ -558,6 +687,8 @@ def desenhar(frame, res):
         linhas.append(("Webcam: espelhamento corrigido", (255, 255, 255)))
     if res.calibrando:
         linhas.append(("Calibrando - mantenha o rosto neutro", (0, 200, 255)))
+    if res.rosto_virado:
+        linhas.append(("Rosto muito virado - AUs faciais suspensas", (0, 200, 255)))
 
     if res.landmarks is not None:
         cor_au = {}

@@ -136,6 +136,7 @@ def _resultado_para_dict(r):
                                                  for i, p in r.landmarks.items()},
         "pa": r.pontos_ativos,
         "m": r.malha,
+        **({"rv": True} if r.rosto_virado else {}),
     }
 
 
@@ -152,4 +153,5 @@ def _dict_para_resultado(d):
         emocoes={e: {_token(t) for t in c} for e, c in d["emo"].items()},
         pontos_ativos=d["pa"],
         malha=d.get("m", "mp478"),
+        rosto_virado=d.get("rv", False),
     )

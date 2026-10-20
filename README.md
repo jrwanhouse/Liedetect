@@ -7,7 +7,7 @@ Este software utiliza Inteligência Artificial e a arquitetura geométrica do **
 - **Modo Terminal (CLI):** Ativado em servidores remotos (SSH ou nuvem). Opera inteiramente por comandos de texto.
 
 ## 🎭 Action Units e Emoções
-As AUs faciais vêm dos 52 *blendshapes* do MediaPipe FaceLandmarker, e as AUs de cabeça (51–58) da geometria dos landmarks. Cada AU recebe intensidade FACS de **A** (traço) a **E** (máxima) e lado **L**/**R** quando é unilateral.
+As AUs faciais vêm dos 52 *blendshapes* do MediaPipe FaceLandmarker, e as AUs de cabeça (51–58) da rotação 3D da cabeça estimada pelo próprio modelo (matriz de transformação facial). Cada AU recebe intensidade FACS de **A** (traço) a **E** (máxima) e lado **L**/**R** quando é unilateral.
 
 - **Detectadas:** 1, 2, 4, 5, 6, 7, 9, 10, 12, 14, 15, 16, 17, 18, 20, 22, 23/24, 25, 26, 27, 28, 29, 30, 34, 43, 45, 46, 51–58, 61–64.
 - **Não detectáveis** (sem sinal no modelo): 8, 11, 13, 19, 21, 31–33, 35–39, 41, 42, 44. A AU24 não se distingue da AU23 e é reportada como AU23/24.
@@ -26,7 +26,9 @@ Emoções pelas combinações EMFACS (protótipos e variantes de Ekman & Friesen
 
 **Vídeo de webcam:** webcams em modo selfie gravam a imagem espelhada, o que inverte esquerda/direita. Marque *"Vídeo de webcam (imagem espelhada)"* na interface gráfica (ou responda `s` no modo terminal). Assim cada frame é desespelhado antes da análise, e o lado das AUs (L/R), o olhar (61/62) e a cabeça (51/52, 55/56) ficam no referencial real do sujeito. Os recortes salvos continuam idênticos ao arquivo original.
 
-**Calibração:** o primeiro segundo com rosto visível define a linha de base neutra do sujeito (os blendshapes têm viés individual). O vídeo deve começar com o rosto em repouso.
+**Calibração:** o primeiro segundo de rosto **em repouso** define a linha de base neutra do sujeito (os blendshapes têm viés individual). Frames com fala, sorriso, piscada ou sobrancelha erguida ficam de fora. Se o rosto não ficar em repouso em até 5× a duração da calibração, a calibração usa o que tiver. O ideal continua sendo começar o vídeo com o rosto em repouso.
+
+**Estabilidade (MediaPipe):** os blendshapes passam por um filtro One-Euro, que tira o tremor de um frame para o outro sem atrasar o início das expressões (um degrau chega a ~75% do valor já no primeiro frame). Além disso, uma AU ativa só desliga quando cai abaixo de 70% do limiar (histerese). Com o rosto virado mais de 30° para o lado, ou 25° para cima ou para baixo, os blendshapes deixam de ser confiáveis: as AUs faciais e as emoções desses frames são suspensas (aviso no vídeo), e só a cabeça é medida.
 
 **Saídas:** no vídeo, cada AU ativa é marcada no ponto do rosto onde ocorre, na cor da emoção que integra. A interface gráfica mostra uma linha do tempo por emoção, e o modo terminal imprime um resumo dos trechos. Na pasta de saída (`<projeto>_saida/` ou, no terminal sem projeto, `trechos_suspeitos/`) ficam o `relatorio_emocoes.csv` (início, fim, emoção e combinação de AUs) e um recorte de 5 s de cada episódio.
 
@@ -117,6 +119,7 @@ Use vídeos próprios, gravados com consentimento: as bases públicas codificada
 python -m unittest discover -s tests -v
 ```
 - `tests/test_aus.py`: cada AU isolada deve gerar só ela mesma. Cobre ainda AU6×AU7 no sorriso, AU25/26/27 pela abertura da boca, pálpebras (AU43/45/46, sem AU7 nem olhar falsos ao piscar), olhar (61–64), lado L/R, cabeça (51–58, sem AU53 falsa com a boca aberta), intensidade e coerência das tabelas com o FACS.
+- `tests/test_mediapipe.py`: filtro One-Euro, histerese, calibração só com frames em repouso (e limite de espera) e pose 3D (AU51–58 pela matriz, suspensão das AUs faciais com o rosto muito virado).
 - `tests/test_validacao.py`: kappa, F1 e leitura das células. Fluxo completo: exportação cega, consenso com empates, falsos positivos detectados, limiar sugerido e aplicação.
 - `tests/test_gui.py`: a interface sem janela visível (criar, analisar, marcar perguntas, salvar, reabrir, trocar de projeto durante a análise, menu de validação) e a criação do detector **real** do MediaPipe numa thread do PySide6.
 - `tests/test_openface.py`: o detector OpenFace com um `FeatureExtraction` falso (progresso, frames a partir de 1, `success` 0, vídeo espelhado, erro, interrupção, reaproveitamento) e, se o OpenFace estiver instalado, com o OpenFace real (~15 s).

@@ -55,37 +55,65 @@ def girar(pontos, graus, centro=(0.5, 0.5)):
                 cy + (x - cx) * np.sin(a) + (y - cy) * np.cos(a)) for i, (x, y) in pontos.items()}
 
 
-class DetectorFalso:
-    """Imita o FaceLandmarker: cada item da sequencia e um dict de blendshapes ou (blendshapes, landmarks)."""
+def matriz(yaw=0.0, pitch=0.0, roll=0.0, distancia=50.0):
+    """Matriz de transformacao facial (4x4) do FaceLandmarker para a pose dada em graus.
 
-    def __init__(self, sequencia):
+    Sinais de facs._pose_matriz: yaw > 0 vira a esquerda do sujeito, pitch > 0 para baixo.
+    """
+    y, p, r = np.radians([yaw, pitch, -roll])
+    giro_y = np.array([[np.cos(y), 0, np.sin(y)], [0, 1, 0], [-np.sin(y), 0, np.cos(y)]])
+    giro_x = np.array([[1, 0, 0], [0, np.cos(p), -np.sin(p)], [0, np.sin(p), np.cos(p)]])
+    giro_z = np.array([[np.cos(r), -np.sin(r), 0], [np.sin(r), np.cos(r), 0], [0, 0, 1]])
+    m = np.eye(4)
+    m[:3, :3] = giro_z @ giro_y @ giro_x
+    m[2, 3] = -distancia
+    return m
+
+
+class DetectorFalso:
+    """Imita o FaceLandmarker: cada item da sequencia e um dict de blendshapes, (blendshapes, landmarks)
+    ou (blendshapes, landmarks, matriz de pose). Sem `matriz` padrao nem por item, o modelo
+    nao devolve a matriz 3D e o analisador usa a pose 2D dos landmarks."""
+
+    def __init__(self, sequencia, matriz_padrao=None):
         self.sequencia = sequencia
         self.padrao = landmarks()
+        self.matriz_padrao = matriz_padrao
         self.i = 0
 
     def detect_for_video(self, _imagem, _ms):
         item = self.sequencia[min(self.i, len(self.sequencia) - 1)]
         self.i += 1
-        bs, lm = item if isinstance(item, tuple) else (item, self.padrao)
+        item = item if isinstance(item, tuple) else (item,)
+        bs = item[0]
+        lm = item[1] if len(item) > 1 else self.padrao
+        m = item[2] if len(item) > 2 else self.matriz_padrao
         categorias = [SimpleNamespace(category_name=k, score=v) for k, v in bs.items()]
-        return SimpleNamespace(face_landmarks=[lm], face_blendshapes=[categorias])
+        r = SimpleNamespace(face_landmarks=[lm], face_blendshapes=[categorias])
+        if m is not None:
+            r.facial_transformation_matrixes = [m]
+        return r
 
     def close(self):
         pass
 
 
-def analisar_sequencia(sequencia, fps=30, espelhado=False):
+def analisar_sequencia(sequencia, fps=30, espelhado=False, matriz_padrao=None):
     """Roda o AnalisadorFACS real sobre a sequencia simulada; retorna (analisador, resultados)."""
     frame = np.zeros((480, 640, 3), np.uint8)
-    with mock.patch.object(facs, "criar_detector", lambda: DetectorFalso(sequencia)):
+    detector = lambda: DetectorFalso(sequencia, matriz_padrao)
+    with mock.patch.object(facs, "criar_detector", detector):
         analisador = facs.AnalisadorFACS(fps, espelhado)
         resultados = [analisador.processar(frame.copy(), i) for i in range(len(sequencia))]
         analisador.finalizar()
     return analisador, resultados
 
 
-def aus_de(blendshapes=None, pontos=None, frames=1, fps=30):
-    """AUs do ultimo frame: 30 frames neutros de calibracao seguidos de `frames` com a expressao."""
+def aus_de(blendshapes=None, pontos=None, frames=5, fps=30):
+    """AUs do ultimo frame: 30 frames neutros de calibracao seguidos de `frames` com a expressao.
+
+    O padrao de 5 frames deixa o filtro One-Euro alcancar o valor da expressao.
+    """
     expressao = NEUTRO | (blendshapes or {})
     item = (expressao, landmarks(pontos)) if pontos else expressao
     _, resultados = analisar_sequencia([NEUTRO] * 30 + [item] * frames, fps)
