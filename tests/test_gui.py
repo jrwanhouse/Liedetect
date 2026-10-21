@@ -117,6 +117,15 @@ class FluxoDeProjeto(unittest.TestCase):
         self.assertEqual(self.janela.btn_analisar.text(), "Analisar novamente")
         self.assertFalse(proj.modificado, "analise deveria ser salva automaticamente")
 
+        # o medidor acompanha o frame exibido: calibracao, depois as AUs do medo
+        self.assertEqual(self.janela.medidor.itens, [])
+        self.janela.ir_para(2.1)
+        ativas = [codigo for codigo, _, _, ativa, _ in self.janela.medidor.itens if ativa]
+        self.assertTrue({"AU1", "AU4", "AU20"} <= {r.rstrip("ABCDE").split("(")[0] for r in ativas}, ativas)
+        scores = [score for _, _, score, _, _ in self.janela.medidor.itens]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.janela.medidor.grab()  # pinta sem erro
+
         # perguntas no player de revisao recalculam o resumo
         for t, texto in [(0.5, "Nome?"), (1.8, "Onde estava?"), (3.2, "")]:
             self.janela.ir_para(t)

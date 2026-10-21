@@ -16,7 +16,7 @@ import time
 
 import cv2
 from PySide6.QtCore import QObject, QThread, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import QAction, QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                              QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QSpinBox,
@@ -79,6 +79,7 @@ class AnaliseThread(QThread):
     status_signal = Signal(str)
     evento_signal = Signal(str, object)              # tipo, dado (ver descrever_evento)
     linha_tempo_signal = Signal(object, object, float)  # episodios, pontos, posicao (s)
+    medidor_signal = Signal(object)                  # Resultado do frame exibido
     concluido_signal = Signal(object)
 
     def __init__(self, video, cfg, pasta, tempo_real):
@@ -113,6 +114,7 @@ class AnaliseThread(QThread):
             return
         desenhar(frame, res)
         self.frame_signal.emit(para_qimage(frame))
+        self.medidor_signal.emit(res)
         self.linha_tempo_signal.emit([dict(e) for e in analisador.episodios],
                                      [dict(p) for p in analisador.atencao.pontos], res.tempo)
         if not self.tempo_real and total:
@@ -190,6 +192,7 @@ class PlayerRevisao(QObject):
     frame_signal = Signal(QImage)
     posicao_signal = Signal(float)
     tocando_signal = Signal(bool)
+    medidor_signal = Signal(object)  # Resultado do frame exibido
 
     def __init__(self, video, fps, duracao, resultados, prefs):
         super().__init__()
@@ -256,6 +259,7 @@ class PlayerRevisao(QObject):
             frame = cv2.flip(frame, 1)
         desenhar(frame, res)
         self.frame_signal.emit(para_qimage(frame))
+        self.medidor_signal.emit(res)
         self.posicao_signal.emit(idx / self.fps)
 
     def fechar(self):
@@ -313,6 +317,86 @@ class LinhaDoTempo(QWidget):
             p.drawText(x_de(t) + 2, self.TOPO - 3, f"P{n}")
         p.setPen(QColor("#FFFFFF"))
         p.drawLine(x_de(self.posicao), 0, x_de(self.posicao), self.height())
+        p.end()
+
+
+class MedidorAUs(QWidget):
+    """Barras com o score das AUs mais fortes do frame exibido.
+
+    Amarelo: AU ativa (acima do limiar do detector); apagado: medida, mas abaixo do limiar.
+    O traco branco em cada trilha marca o limiar daquela AU.
+    """
+    LINHAS, ALTURA_LINHA, TOPO = 12, 18, 26
+    SCORE_MINIMO = 0.02  # abaixo disto a AU nao entra na lista
+    ATIVA, INATIVA, TRILHA = QColor("#FFE600"), QColor("#6B6420"), QColor("#262626")
+
+    def __init__(self):
+        super().__init__()
+        self.detector = facs.MEDIAPIPE
+        self.itens, self.mensagem = [], "Sem análise"
+        self.setMinimumHeight(self.TOPO + self.LINHAS * self.ALTURA_LINHA + 6)
+
+    def limpar(self, mensagem="Sem análise"):
+        self.itens, self.mensagem = [], mensagem
+        self.update()
+
+    def atualizar(self, res):
+        """Monta as linhas (codigo, nome, score, ativa, limiar) a partir de um Resultado."""
+        if res.landmarks is None:
+            return self.limpar("Calibrando..." if res.calibrando else "Rosto não detectado")
+        if res.calibrando:
+            return self.limpar("Calibrando — rosto neutro")
+        scores = res.scores or {n: a.score for n, a in res.aus.items()}
+        fortes = sorted(((v, n) for n, v in scores.items() if v >= self.SCORE_MINIMO), reverse=True)
+        self.itens = []
+        for score, num in fortes[:self.LINHAS]:
+            au = res.aus.get(num)
+            codigo = facs.rotulo_au(num, au, res.malha) if au else f"AU{num}"
+            if not au and num == 23 and res.malha == facs.MALHA_MEDIAPIPE:
+                codigo = "AU23/24"
+            self.itens.append((codigo, facs.NOMES_AU.get(num, ""), score, au is not None,
+                               facs.limiar_de(num, self.detector)))
+        self.mensagem = "" if self.itens else "Nenhuma AU acima do neutro"
+        if res.rosto_virado:
+            self.mensagem = "Rosto muito virado: só cabeça"
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#000000"))
+        fonte = QFont(self.font())
+        fonte.setBold(True)
+        p.setFont(fonte)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(8, 0, self.width() - 16, self.TOPO - 4,
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "SISTEMA FACS (AUs DETECTADAS)")
+        p.fillRect(8, self.TOPO - 3, self.width() - 16, 1, QColor("#444444"))
+        fonte.setBold(False)
+        p.setFont(fonte)
+        metricas = p.fontMetrics()
+        largura_texto = int((self.width() - 16) * 0.62)
+        x_barra = 8 + largura_texto + 6
+        largura_barra = self.width() - x_barra - 8
+        for i, (codigo, nome, score, ativa, limiar) in enumerate(self.itens):
+            y = self.TOPO + 2 + i * self.ALTURA_LINHA
+            p.setPen(QColor("#FFFFFF") if ativa else QColor("#999999"))
+            fixo = f"{codigo} (): {score:.2f}"  # codigo e score sempre visiveis; o nome encurta
+            nome = metricas.elidedText(nome, Qt.TextElideMode.ElideRight,
+                                       max(0, largura_texto - metricas.horizontalAdvance(fixo)))
+            texto = f"{codigo} ({nome}): {score:.2f}" if nome else f"{codigo}: {score:.2f}"
+            p.drawText(8, y, largura_texto, self.ALTURA_LINHA,
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, texto)
+            topo, altura = y + 4, self.ALTURA_LINHA - 8
+            p.fillRect(x_barra, topo, largura_barra, altura, self.TRILHA)
+            p.fillRect(x_barra, topo, max(1, int(largura_barra * min(score, 1.0))), altura,
+                       self.ATIVA if ativa else self.INATIVA)
+            x_limiar = x_barra + int(largura_barra * min(limiar, 1.0))
+            p.fillRect(x_limiar, topo - 2, 1, altura + 4, QColor("#FFFFFF"))
+        if self.mensagem:
+            y = self.TOPO + 2 + len(self.itens) * self.ALTURA_LINHA
+            p.setPen(QColor("#888888"))
+            p.drawText(8, y, self.width() - 16, self.ALTURA_LINHA,
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.mensagem)
         p.end()
 
 
@@ -654,6 +738,8 @@ class MainWindow(QMainWindow):
         left.addWidget(self.btn_analisar)
 
         right = QVBoxLayout()
+        self.medidor = MedidorAUs()
+        right.addWidget(self.medidor)
         self.list_alerts = QListWidget()
         self.list_alerts.setStyleSheet("background-color: #1E1E1E;")
         self.list_alerts.setWordWrap(True)
@@ -790,6 +876,8 @@ class MainWindow(QMainWindow):
         self.chk_webcam.blockSignals(False)
         self.list_alerts.clear()
         self.list_resumo.clear()
+        self.medidor.detector = proj.detector
+        self.medidor.limpar()
         self.video_label.clear()
         self.video_label.setText("Vídeo não encontrado." if not os.path.exists(proj.video) else "")
 
@@ -943,6 +1031,8 @@ class MainWindow(QMainWindow):
         self.thread_analise.frame_signal.connect(self.update_img)
         self.thread_analise.evento_signal.connect(self.adicionar_evento)
         self.thread_analise.status_signal.connect(self.statusBar().showMessage)
+        self.medidor.detector = proj.detector
+        self.thread_analise.medidor_signal.connect(self.medidor.atualizar)
         self.thread_analise.linha_tempo_signal.connect(self.linha_tempo.atualizar)
         self.thread_analise.concluido_signal.connect(self.analise_concluida)
         if tempo_real:
@@ -1010,6 +1100,7 @@ class MainWindow(QMainWindow):
         self.revisao = PlayerRevisao(proj.video, proj.analise["fps"], proj.analise["duracao"],
                                      proj.resultados, self.prefs)
         self.revisao.frame_signal.connect(self.update_img)
+        self.revisao.medidor_signal.connect(self.medidor.atualizar)
         self.revisao.posicao_signal.connect(self.linha_tempo.definir_posicao)
         self.revisao.posicao_signal.connect(self._atualizar_tempo)
         self.revisao.tocando_signal.connect(
