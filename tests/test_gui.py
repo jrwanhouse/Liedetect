@@ -13,6 +13,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import auxiliares  # noqa: E402  (aplica compat antes do PySide6)
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
 
 import facs  # noqa: E402
@@ -147,11 +149,16 @@ class FluxoDeProjeto(unittest.TestCase):
         textos = [segunda.list_alerts.item(i).text() for i in range(segunda.list_alerts.count())]
         self.assertTrue(any("Medo" in t for t in textos), textos)
 
-        # remover pergunta com a lista de eventos
+        # remover pergunta com a tecla Delete na lista de eventos (eventos que nao sao pergunta ficam)
         item = next(segunda.list_alerts.item(i) for i in range(segunda.list_alerts.count())
                     if "Onde estava" in segunda.list_alerts.item(i).text())
         segunda.list_alerts.setCurrentItem(item)
-        segunda.remover_pergunta()
+        QTest.keyClick(segunda.list_alerts, Qt.Key.Key_Delete)
+        self.assertEqual(len(segunda.projeto.perguntas), 2)
+        medo = next(segunda.list_alerts.item(i) for i in range(segunda.list_alerts.count())
+                    if "Medo" in segunda.list_alerts.item(i).text())
+        segunda.list_alerts.setCurrentItem(medo)
+        QTest.keyClick(segunda.list_alerts, Qt.Key.Key_Delete)
         self.assertEqual(len(segunda.projeto.perguntas), 2)
         segunda.projeto.modificado = False
         segunda.close()

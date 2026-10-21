@@ -15,7 +15,7 @@ import sys
 import time
 
 import cv2
-from PySide6.QtCore import QObject, QThread, QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
@@ -748,9 +748,8 @@ class MainWindow(QMainWindow):
         dica = QLabel("Duplo clique: ir ao trecho · Delete: remover pergunta selecionada")
         dica.setStyleSheet("color: #888888; font-size: 11px;")
         right.addWidget(dica)
-        apagar = QShortcut(QKeySequence("Delete"), self.list_alerts)
-        apagar.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        apagar.activated.connect(self.remover_pergunta)
+        # filtro de eventos e nao QShortcut: a lista consome a tecla Delete antes do atalho
+        self.list_alerts.installEventFilter(self)
         right.addWidget(QLabel("Resumo por pergunta"))
         self.list_resumo = QListWidget()
         self.list_resumo.setStyleSheet("background-color: #1E1E1E;")
@@ -1163,6 +1162,13 @@ class MainWindow(QMainWindow):
             self.adicionar_evento("pergunta", pergunta)
         self._perguntas_alteradas()
         self.statusBar().showMessage(f"{len(novas)} pergunta(s) importada(s) de {os.path.basename(caminho)}.")
+
+    def eventFilter(self, objeto, evento):
+        if (objeto is self.list_alerts and evento.type() == QEvent.Type.KeyPress
+                and evento.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)):
+            self.remover_pergunta()
+            return True
+        return super().eventFilter(objeto, evento)
 
     def remover_pergunta(self):
         item = self.list_alerts.currentItem()
