@@ -13,7 +13,7 @@ const S = {
   quadros: null,        // resultados por frame (player de revisao)
   ultimoIdx: -1,
   aoVivo: null,         // ultimo quadro recebido durante a analise
-  linha: { episodios: [], pontos: [], posicao: 0, duracao: 0, perguntas: [] },
+  linha: { episodios: [], pontos: [], voz: [], posicao: 0, duracao: 0, perguntas: [] },
   eventos: [],          // itens da lista de eventos
   selecionado: -1,
   sync: null,           // estado da sincronizacao do audio com a analise
@@ -145,6 +145,7 @@ function renderizar() {
   if (!an) {
     S.linha.episodios = p && p.analise ? p.analise.episodios : [];
     S.linha.pontos = p && p.analise ? p.analise.pontos : [];
+    S.linha.voz = p && p.analise ? p.analise.frases_voz.filter((f) => f.emocao !== "Neutro") : [];
     S.linha.duracao = p ? p.duracao : 0;
   }
   carregarQuadros();
@@ -375,6 +376,10 @@ function desenharSobreposicao(r) {
       linhas.push([`${emocao}: ${rotuloCombinacao(combo, r.aus, r.m) || S.C.rotulo_sem_aus}`, S.C.cores_emocao[emocao]]);
     }
     for (const d of r.pa || []) linhas.push([`Atencao: ${d}`, S.C.cor_atencao]);
+  }
+  if (r.vz) linhas.push([`Voz: ${r.vz}`, S.C.cores_emocao[r.vz.replace(/ \S+$/, "")] || "#FFFFFF"]);
+  if (r.lm != null) {
+    const nums = Object.keys(r.aus).map(Number).sort((a, b) => a - b);
     if (nums.length) linhas.push(["AUs: " + nums.map((n) => rotuloAu(n, r.aus[n], r.m)).join(" "), S.C.cor_au_neutra]);
   }
 
@@ -462,6 +467,7 @@ function desenharLinhaTempo() {
   const xDe = (t) => LARGURA_ROTULO + Math.round(t / duracao * largura);
   const faixas = S.C.emocoes.map((e) => [e, S.C.cores_emocao[e], S.linha.episodios.filter((ep) => ep.emocao === e)]);
   faixas.push(["Atenção", S.C.cor_atencao, S.linha.pontos]);
+  faixas.push(["Voz", null, S.linha.voz]);
   g.font = '12px "Segoe UI", system-ui, sans-serif';
   g.textBaseline = "middle";
   faixas.forEach(([nome, cor, trechos], i) => {
@@ -471,8 +477,8 @@ function desenharLinhaTempo() {
     g.fillText(nome, LARGURA_ROTULO - 5, y + (ALTURA_FAIXA - 2) / 2);
     g.fillStyle = "#2A2A2A";
     g.fillRect(LARGURA_ROTULO, y + 2, largura, ALTURA_FAIXA - 6);
-    g.fillStyle = cor;
     for (const t of trechos) {
+      g.fillStyle = cor || S.C.cores_emocao[t.emocao] || "#FFFFFF";
       const x0 = xDe(t.inicio);
       g.fillRect(x0, y + 2, Math.max(2, xDe(t.fim) - x0), ALTURA_FAIXA - 6);
     }
@@ -527,6 +533,7 @@ async function analisar() {
   S.sync = null;
   S.linha.episodios = [];
   S.linha.pontos = [];
+  S.linha.voz = [];
   S.linha.posicao = 0;
   limparMedidor("Calibrando...");
   try {
@@ -805,6 +812,8 @@ function camposAnalise(form, valores, rotuloWebcam) {
     el("input", { type: "number", min: "0", max: "10", step: "0.5", value: valores.calibracao_segundos }));
   const recortes = el("input", { type: "checkbox", checked: !!valores.salvar_recortes });
   form.append(el("span"), el("label", { class: "checkbox" }, recortes, "Salvar recorte de 5 s de cada evento"));
+  const voz = el("input", { type: "checkbox", checked: !!valores.emocoes_voz });
+  form.append(el("span"), el("label", { class: "checkbox", title: S.C.nota_voz }, voz, "Detectar emoções na voz (áudio)"));
 
   const opcoes = (mapa, atual) => Object.entries(mapa).map(([k, nome]) => el("option", { value: k, text: nome, selected: k === atual }));
   const detector = campo(form, "Detector de AUs:", el("select", {}, ...opcoes(S.C.detectores, valores.detector)));
@@ -824,7 +833,7 @@ function camposAnalise(form, valores, rotuloWebcam) {
   atualizar();
   return () => ({
     webcam_espelhada: webcam.checked, calibracao_segundos: Math.min(10, Math.max(0, Number(calibracao.value) || 0)),
-    salvar_recortes: recortes.checked, detector: detector.value, emocoes_pyfeat: emocoes.value,
+    salvar_recortes: recortes.checked, emocoes_voz: voz.checked, detector: detector.value, emocoes_pyfeat: emocoes.value,
     pyfeat_modelo: modelo.value, pyfeat_pular: Math.min(30, Math.max(1, Math.round(Number(pular.value) || 1))),
   });
 }

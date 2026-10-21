@@ -28,6 +28,7 @@ import projeto as proj_mod
 import openface_backend
 import pyfeat_backend
 import validacao
+import voz as voz_mod
 from analise import descrever_evento, executar_analise, resumir_perguntas, separar_resultados
 from atencao import AVISO, carregar_perguntas, linhas_resumo
 import facs
@@ -264,7 +265,8 @@ class LinhaDoTempo(QWidget):
         super().__init__()
         self.duracao, self.posicao, self.episodios, self.pontos = 0.0, 0.0, [], []
         self.perguntas = []
-        self.setMinimumHeight(self.TOPO + self.ALTURA_FAIXA * (len(EMOCOES) + 1) + 4)
+        self.voz = []  # frases com emocao na voz (chegam no fim da analise)
+        self.setMinimumHeight(self.TOPO + self.ALTURA_FAIXA * (len(EMOCOES) + 2) + 4)
 
     def atualizar(self, episodios, pontos, posicao):
         self.episodios, self.pontos, self.posicao = episodios, pontos, posicao
@@ -289,6 +291,7 @@ class LinhaDoTempo(QWidget):
         x_de = lambda t: self.LARGURA_ROTULO + int(t / duracao * largura)
         faixas = [(e, cor_evento(e), [ep for ep in self.episodios if ep["emocao"] == e]) for e in EMOCOES]
         faixas.append(("Atenção", CORES_EVENTO["atencao"], self.pontos))
+        faixas.append(("Voz", None, [f for f in self.voz if f["emocao"] != "Neutro"]))
         for i, (nome, cor, trechos) in enumerate(faixas):
             y = self.TOPO + i * self.ALTURA_FAIXA
             p.setPen(QColor("#CCCCCC"))
@@ -297,7 +300,8 @@ class LinhaDoTempo(QWidget):
             p.fillRect(self.LARGURA_ROTULO, y + 2, largura, self.ALTURA_FAIXA - 6, QColor("#2A2A2A"))
             for t in trechos:
                 x0 = x_de(t["inicio"])
-                p.fillRect(x0, y + 2, max(2, x_de(t["fim"]) - x0), self.ALTURA_FAIXA - 6, cor)
+                p.fillRect(x0, y + 2, max(2, x_de(t["fim"]) - x0), self.ALTURA_FAIXA - 6,
+                           cor or cor_evento(t["emocao"]))
         p.setPen(QPen(CORES_EVENTO["pergunta"], 1, Qt.PenStyle.DashLine))
         for n, (t, _) in enumerate(sorted(self.perguntas), 1):
             p.drawLine(x_de(t), self.TOPO, x_de(t), self.height())
@@ -387,7 +391,7 @@ class MedidorAUs(QWidget):
         p.end()
 
 
-def _campos_analise(form, webcam, calibracao, recortes, rotulo_webcam):
+def _campos_analise(form, webcam, calibracao, recortes, voz, rotulo_webcam):
     """Campos de configuracao de analise, comuns as preferencias e ao projeto."""
     chk_webcam = QCheckBox(rotulo_webcam)
     chk_webcam.setChecked(webcam)
@@ -401,7 +405,11 @@ def _campos_analise(form, webcam, calibracao, recortes, rotulo_webcam):
     chk_recortes = QCheckBox("Salvar recorte de 5 s de cada evento")
     chk_recortes.setChecked(recortes)
     form.addRow("", chk_recortes)
-    return chk_webcam, spn_calibracao, chk_recortes
+    chk_voz = QCheckBox("Detectar emoções na voz (áudio)")
+    chk_voz.setChecked(voz)
+    chk_voz.setToolTip(voz_mod.NOTA_VOZ)
+    form.addRow("", chk_voz)
+    return chk_webcam, spn_calibracao, chk_recortes, chk_voz
 
 
 class CamposDetector:
@@ -475,9 +483,9 @@ class DialogoPreferencias(QDialog):
         form.addRow("Volume:", self.sld_volume)
 
         form.addRow(QLabel("<b>Padrões para novos projetos</b>"))
-        self.chk_webcam, self.spn_calibracao, self.chk_recortes = _campos_analise(
+        self.chk_webcam, self.spn_calibracao, self.chk_recortes, self.chk_voz = _campos_analise(
             form, prefs["webcam_espelhada"], prefs["calibracao_segundos"], prefs["salvar_recortes"],
-            "Vídeo de webcam (espelhado)")
+            prefs["emocoes_voz"], "Vídeo de webcam (espelhado)")
         self.campos_detector = CamposDetector(form, prefs)
 
         python = QHBoxLayout()
@@ -555,6 +563,7 @@ class DialogoPreferencias(QDialog):
             "calibracao_segundos": self.spn_calibracao.value(),
             "pasta_saida": self.txt_pasta.text().strip() or preferencias.PADRAO["pasta_saida"],
             "salvar_recortes": self.chk_recortes.isChecked(),
+            "emocoes_voz": self.chk_voz.isChecked(),
             "pyfeat_python": self.txt_python.text().strip(),
             "openface_exe": self.txt_openface.text().strip(),
             **self.campos_detector.valores(),
@@ -568,8 +577,8 @@ class DialogoProjeto(QDialog):
         form = QFormLayout(self)
         form.addRow("Vídeo:", QLabel(proj.video))
         form.addRow("Saída:", QLabel(proj.pasta_saida()))
-        self.chk_webcam, self.spn_calibracao, self.chk_recortes = _campos_analise(
-            form, proj.webcam_espelhada, proj.calibracao_segundos, proj.salvar_recortes,
+        self.chk_webcam, self.spn_calibracao, self.chk_recortes, self.chk_voz = _campos_analise(
+            form, proj.webcam_espelhada, proj.calibracao_segundos, proj.salvar_recortes, proj.emocoes_voz,
             "Vídeo de webcam (imagem espelhada) — corrigir lados das AUs")
         self.campos_detector = CamposDetector(form, proj.configuracoes())
         if proj.analise:
@@ -582,6 +591,7 @@ class DialogoProjeto(QDialog):
         return {"webcam_espelhada": self.chk_webcam.isChecked(),
                 "calibracao_segundos": self.spn_calibracao.value(),
                 "salvar_recortes": self.chk_recortes.isChecked(),
+                "emocoes_voz": self.chk_voz.isChecked(),
                 **self.campos_detector.valores()}
 
 
@@ -870,12 +880,14 @@ class MainWindow(QMainWindow):
         if proj.analise:
             a = proj.analise
             self.linha_tempo.duracao = a["duracao"]
+            self.linha_tempo.voz = a.get("frases_voz", [])
             self.linha_tempo.atualizar(a["episodios"], a["pontos"], 0.0)
             self._preencher_eventos()
             self.atualizar_resumo()
             self._abrir_revisao()
         else:
             self.linha_tempo.duracao = self._duracao_video(proj.video)
+            self.linha_tempo.voz = []
             self.linha_tempo.atualizar([], [], 0.0)
             for pergunta in sorted(proj.perguntas):
                 self.adicionar_evento("pergunta", pergunta)
@@ -905,6 +917,7 @@ class MainWindow(QMainWindow):
         a = self.projeto.analise
         eventos = ([("emocao", e) for e in a["episodios"]] + [("atencao", p) for p in a["pontos"]]
                    + [("alerta", tuple(al)) for al in a["alertas"]]
+                   + [("voz", f) for f in a.get("frases_voz", []) if f["emocao"] != "Neutro"]
                    + [("pergunta", q) for q in self.projeto.perguntas])
         for tipo, dado in sorted(eventos, key=lambda ev: descrever_evento(*ev)[2]):
             self.adicionar_evento(tipo, dado)
@@ -1009,6 +1022,7 @@ class MainWindow(QMainWindow):
         for pergunta in sorted(proj.perguntas):
             self.adicionar_evento("pergunta", pergunta)
         self.linha_tempo.duracao = self._duracao_video(proj.video)
+        self.linha_tempo.voz = []
         self.linha_tempo.atualizar([], [], 0.0)
 
         tempo_real = self.prefs["modo_player"] == "analise"
@@ -1071,6 +1085,8 @@ class MainWindow(QMainWindow):
         proj = self.projeto
         proj.analise, proj.resultados = separar_resultados(dados)
         self.linha_tempo.duracao = proj.analise["duracao"]
+        self.linha_tempo.voz = proj.analise.get("frases_voz", [])
+        self.linha_tempo.update()
         self.atualizar_resumo()
         self._abrir_revisao()
         status = "Análise concluída" if proj.analise["completa"] else "Análise interrompida (resultado parcial)"

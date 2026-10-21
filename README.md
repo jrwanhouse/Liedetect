@@ -71,6 +71,27 @@ py -3.14 -m venv .venv-pyfeat
 ```
 Se o ambiente estiver em outro lugar, informe o Python dele em **Preferências › Python do Py-Feat**. A primeira análise baixa os pesos dos modelos (alguns minutos). Opções por projeto: modo de emoções, modelo (Detectorv2, padrão, ou v1) e *analisar 1 a cada N frames*, que acelera mas pode perder microexpressões.
 
+## 🔊 Emoções na voz
+Com **Detectar emoções na voz (áudio)** ligado (padrão para novos projetos, nas configurações do projeto e nas preferências), o áudio é analisado **em paralelo** com o rosto:
+
+1. O `ffmpeg` extrai o áudio (mono, 16 kHz).
+2. A fala é dividida em **frases pelas pausas**: trechos 25 dB abaixo do pico contam como silêncio. Pausas menores que 0,4 s não separam frases, frases com menos de 1 s ficam de fora e frases longas são divididas em partes de até 8 s.
+3. Cada frase é classificada pelo modelo [**emotion2vec+ large**](https://huggingface.co/emotion2vec/emotion2vec_plus_large) em **raiva, nojo, medo, felicidade, tristeza, surpresa ou neutro**. As classes "outro" e "desconhecido" do modelo contam como neutro, e abaixo de 60% de confiança a frase também conta como neutra.
+
+Os resultados aparecem:
+- na faixa **Voz** da linha do tempo;
+- como eventos **🔊 Voz**;
+- desenhados no vídeo ("Voz: Raiva 92%");
+- no resumo por pergunta e no `relatorio_emocoes.csv`.
+
+Também geram o ponto de atenção **Incongruência rosto/voz** (veja abaixo).
+
+> ⚠ **Limitação importante:** emoção na voz é um problema difícil, e nenhum modelo é confiável em fala real. O emotion2vec+ substituiu o modelo anterior (wav2vec2-IEMOCAP, treinado com fala encenada em inglês), que num pronunciamento de pesar real classificou 16 de 41 frases como "felicidade 100%". Nesse mesmo vídeo, o emotion2vec+ não viu felicidade em nenhuma frase e achou tristeza em 8. Mesmo assim, ele ainda erra e às vezes é superconfiante. Em particular, as 6 frases de **nojo** que ele encontrou no mesmo vídeo são duvidosas, e nojo é a emoção que esses modelos mais confundem na voz. Trate a voz como pista para revisão humana, nunca como conclusão.
+
+**Instalação.** O modelo usa só o que o ambiente do Py-Feat (`.venv-pyfeat`, veja abaixo) já instala (PyTorch e `huggingface_hub`), e precisa do **`ffmpeg`** no PATH (`winget install ffmpeg`). Na primeira análise com voz, os pesos (~1,9 GB) são baixados para `modelos/emotion2vec_plus_large/`. Em CPU, a voz leva cerca de 0,5 s por segundo de fala, em paralelo com o rosto. A extração fica em cache na pasta de saída, então reanalisar o mesmo vídeo é instantâneo. Sem áudio no vídeo, a etapa é pulada. Se faltar o ambiente ou o `ffmpeg`, a análise do rosto segue normalmente e um alerta explica o motivo.
+
+O pacote FunASR, que distribui o modelo, não roda no Python 3.14 do ambiente e puxaria muitas dependências. Por isso `voz_modelo.py` reimplementa só o caminho de inferência dele (cerca de 130 linhas, a partir do código MIT do FunASR). As probabilidades foram conferidas contra o FunASR original em áudios de exemplo e frases reais e deram idênticas.
+
 ## ◆ Pontos de Atenção
 > ⚠ **Pontos de atenção indicam variação emocional ou de estresse para revisão humana. NÃO indicam mentira.** Não existe sinal facial confiável de mentira (DePaulo et al., 2003; Bond & DePaulo, 2006). Nervosismo, constrangimento e a própria situação de entrevista produzem os mesmos sinais.
 
@@ -80,6 +101,7 @@ Se o ambiente estiver em outro lugar, informe o Python dele em **Preferências �
 | Assimetria | AU ativa só de um lado do rosto por ≥ 0,2 s (exceto 30 e 46, laterais por natureza) |
 | Sorriso sem AU6 | AU12 bilateral sem AU6 por ≥ 0,2 s (sorriso que não chega aos olhos) |
 | Piscadas acima do padrão / supressão | janela de 10 s com ≥ 2× ou ≤ 0,3× a mediana das janelas anteriores do mesmo vídeo |
+| Incongruência rosto/voz | frase com voz de raiva, tristeza, medo ou nojo enquanto o rosto, visível em ≥ 50% da frase, não mostra emoção negativa (neutro, ou só felicidade/surpresa) |
 
 Os critérios ficam no `atencao.py`.
 
@@ -124,6 +146,7 @@ python -m unittest discover -s tests -v
 - `tests/test_validacao.py`: kappa, F1 e leitura das células. Fluxo completo: exportação cega, consenso com empates, falsos positivos detectados, limiar sugerido e aplicação.
 - `tests/test_gui.py`: a interface sem janela visível (criar, analisar, medidor de AUs, marcar perguntas, salvar, reabrir, trocar de projeto durante a análise, menu de validação) e a criação do detector **real** do MediaPipe numa thread do PySide6.
 - `tests/test_openface.py`: o detector OpenFace com um `FeatureExtraction` falso (progresso, frames a partir de 1, `success` 0, vídeo espelhado, erro, interrupção, reaproveitamento) e, se o OpenFace estiver instalado, com o OpenFace real (~15 s).
+- `tests/test_voz.py`: segmentação da fala pelas pausas, leitura e limiar, incongruência rosto/voz e a análise com um worker de voz falso (eventos, quadros, relatório, resumo por pergunta, projeto, cache, erro e vídeo sem áudio). O teste com o modelo real roda com `LIEDETECT_TESTE_VOZ=<vídeo com fala>`.
 - `tests/test_pyfeat.py`: o detector Py-Feat sem o Py-Feat instalado (linhas sintéticas e um worker falso com o mesmo protocolo): AUs, emoções nos dois modos, piscadas pela abertura das pálpebras, cabeça, *1 a cada N frames*, erros, interrupção e reaproveitamento. O teste com o Py-Feat real roda com `LIEDETECT_TESTE_PYFEAT=1`.
 - `tests/test_medo.py`: as regras EMFACS de medo, o caminho blendshapes → AUs → emoção (com calibração) e uma sequência de vídeo simulada, com microexpressão e episódio sustentado.
 
@@ -137,6 +160,7 @@ O sistema é Apache 2.0 e de **uso não comercial**. Dependências principais:
 
 - **Py-Feat** (opcional, ambiente separado): código MIT; pesos de uso não comercial.
 - **OpenFace 2.2** (opcional, executável à parte): licença CMU para pesquisa não comercial; não redistribuir.
+- **Emoções na voz** (opcional, ambiente do Py-Feat): pesos do emotion2vec+ (Ma et al., [arXiv:2312.15185](https://arxiv.org/abs/2312.15185)) sob a [FunASR Model License](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE), que exige atribuição aos autores; `voz_modelo.py` é derivado do código do FunASR (MIT); `ffmpeg` LGPL/GPL, chamado como programa externo.
 
 A interface usa PySide6 (LGPL), e não PyQt6 (GPL), porque o projeto chegou a prever venda com código fechado. Ao distribuir o programa, respeite a LGPL do Qt: use as bibliotecas do Qt como bibliotecas dinâmicas e inclua o aviso de licença.
 

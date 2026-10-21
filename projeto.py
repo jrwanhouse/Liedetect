@@ -26,6 +26,7 @@ class Projeto:
     emocoes_pyfeat: str = "modelo"  # "modelo" (classificador do Py-Feat) ou "emfacs"
     pyfeat_modelo: str = "v2"
     pyfeat_pular: int = 1           # Py-Feat: analisa 1 a cada N frames
+    emocoes_voz: bool = False       # emocoes no audio (voz.py); padrao True nas preferencias
     perguntas: list = field(default_factory=list)  # (tempo s, texto)
     analise: dict | None = None    # fps, duracao, episodios, pontos, tempos_piscadas, alertas, data
     resultados: list | None = None # Resultado compacto por frame (so em memoria; gravado a parte)
@@ -45,7 +46,7 @@ class Projeto:
         return {"webcam_espelhada": self.webcam_espelhada, "calibracao_segundos": self.calibracao_segundos,
                 "salvar_recortes": self.salvar_recortes, "detector": self.detector,
                 "emocoes_pyfeat": self.emocoes_pyfeat, "pyfeat_modelo": self.pyfeat_modelo,
-                "pyfeat_pular": self.pyfeat_pular}
+                "pyfeat_pular": self.pyfeat_pular, "emocoes_voz": self.emocoes_voz}
 
 
 def novo(video, prefs, caminho):
@@ -54,7 +55,8 @@ def novo(video, prefs, caminho):
                    calibracao_segundos=prefs["calibracao_segundos"],
                    salvar_recortes=prefs["salvar_recortes"], detector=prefs["detector"],
                    emocoes_pyfeat=prefs["emocoes_pyfeat"], pyfeat_modelo=prefs["pyfeat_modelo"],
-                   pyfeat_pular=prefs["pyfeat_pular"], caminho=os.path.abspath(caminho))
+                   pyfeat_pular=prefs["pyfeat_pular"], emocoes_voz=prefs["emocoes_voz"],
+                   caminho=os.path.abspath(caminho))
 
 
 def _caminho_video_relativo(video, pasta_projeto):
@@ -108,6 +110,7 @@ def abrir(caminho):
         emocoes_pyfeat=cfg.get("emocoes_pyfeat", "modelo"),
         pyfeat_modelo=cfg.get("pyfeat_modelo", "v2"),
         pyfeat_pular=max(1, int(cfg.get("pyfeat_pular", 1))),
+        emocoes_voz=bool(cfg.get("emocoes_voz", False)),  # projetos antigos: sem voz
         perguntas=[(float(p["tempo"]), p.get("texto", "")) for p in dados.get("perguntas", [])],
         analise=dados.get("analise"),
         caminho=caminho,
@@ -137,6 +140,7 @@ def _resultado_para_dict(r):
         "pa": r.pontos_ativos,
         "m": r.malha,
         **({"rv": True} if r.rosto_virado else {}),
+        **({"vz": r.voz} if r.voz else {}),
     }
 
 
@@ -154,4 +158,5 @@ def _dict_para_resultado(d):
         pontos_ativos=d["pa"],
         malha=d.get("m", "mp478"),
         rosto_virado=d.get("rv", False),
+        voz=d.get("vz", ""),
     )

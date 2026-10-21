@@ -4,7 +4,7 @@ import sys
 import os
 import preferencias
 import projeto as proj_mod
-from analise import executar_analise, resumir_perguntas, separar_resultados
+from analise import descrever_evento, executar_analise, resumir_perguntas, separar_resultados
 from atencao import AVISO, carregar_perguntas, linhas_resumo, texto_ponto
 from facs import EMOCOES, formatar_tempo
 
@@ -37,6 +37,8 @@ def analisar_no_terminal(video, cfg, pasta, perguntas, guardar_quadros=False):
             print(f"🎭 [{formatar_tempo(dado['inicio'])}] {dado['emocao']} -> {dado['aus']}")
         elif tipo == "atencao":
             print(texto_ponto(dado))
+        elif tipo == "voz":
+            print(descrever_evento(tipo, dado)[0])
         else:
             t, texto = dado
             print(f"⚠️  [HOTSPOT DETECTADO em {formatar_tempo(t)}] -> {texto}")
@@ -113,7 +115,7 @@ def rodar_modo_terminal(prefs):
     cfg = {"webcam_espelhada": espelhado, "calibracao_segundos": prefs["calibracao_segundos"],
            "salvar_recortes": prefs["salvar_recortes"]}
     cfg |= {k: prefs[k] for k in ("detector", "emocoes_pyfeat", "pyfeat_modelo", "pyfeat_pular",
-                                  "pyfeat_python", "openface_exe")}
+                                  "pyfeat_python", "openface_exe", "emocoes_voz")}
     nota_do_detector(cfg["detector"])
     try:
         analisar_no_terminal(video_input, cfg, prefs["pasta_saida"], perguntas)

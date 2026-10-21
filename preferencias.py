@@ -23,6 +23,7 @@ PADRAO = {
     "pyfeat_pular": 1,
     "pyfeat_python": "",           # vazio: .venv-pyfeat na pasta do programa
     "openface_exe": "",            # vazio: openface/OpenFace_2.2.0_win_x64 na pasta do programa
+    "emocoes_voz": True,           # emocoes no audio (usa o ambiente do Py-Feat; ver voz.py)
 }
 
 DETECTORES = {

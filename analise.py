@@ -5,10 +5,11 @@ from datetime import datetime
 
 import cv2
 
-from atencao import resumo_perguntas, salvar_resumo_perguntas, texto_ponto
+from atencao import incongruencias_voz, resumo_perguntas, salvar_resumo_perguntas, texto_ponto
 import facs
 from facs import AnalisadorFACS, compactar, formatar_tempo, salvar_relatorio
 from recortes import registrar_corte
+import voz as voz_mod
 
 
 def criar_analisador(video, cfg, pasta, fps, ao_etapa=None, continuar=None):
@@ -63,9 +64,10 @@ def executar_analise(video, cfg, pasta, ao_evento=None, ao_frame=None, continuar
 
     cfg: webcam_espelhada, calibracao_segundos, salvar_recortes e, opcionais, detector
          ("mediapipe"/"pyfeat"/"openface"), emocoes_pyfeat, pyfeat_modelo, pyfeat_pular,
-         pyfeat_python, openface_exe.
-    ao_etapa(texto): avisos de etapas longas (extracao do Py-Feat ou do OpenFace).
-    ao_evento(tipo, dado): tipo "emocao" (episodio), "atencao" (ponto) ou "alerta" ((tempo, texto)).
+         pyfeat_python, openface_exe, emocoes_voz (emocoes no audio, em paralelo; ver voz.py).
+    ao_etapa(texto): avisos de etapas longas (extracao do Py-Feat, do OpenFace ou da voz).
+    ao_evento(tipo, dado): tipo "emocao" (episodio), "atencao" (ponto), "voz" (frase com emocao)
+                           ou "alerta" ((tempo, texto)).
     ao_frame(frame_idx, total, frame, res, analisador): chamado a cada frame analisado.
     continuar(): retornar False interrompe a analise.
     tempo_real: limita o ritmo a velocidade normal do video (exibicao ao vivo).
@@ -84,6 +86,11 @@ def executar_analise(video, cfg, pasta, ao_evento=None, ao_frame=None, continuar
         raise
     avisar = ao_evento or (lambda tipo, dado: None)
     alertas, cortes, resultados = [], set(), []
+    rosto_ok = []  # por frame: rosto visivel e medido (para a incongruencia rosto/voz)
+    extracao_voz = None
+    if cfg.get("emocoes_voz"):
+        extracao_voz = voz_mod.ExtracaoVoz(video, cfg, pasta, ao_etapa, continuar)
+        extracao_voz.start()
 
     def corte(t, motivo):
         if cfg["salvar_recortes"]:
@@ -91,9 +98,12 @@ def executar_analise(video, cfg, pasta, ao_evento=None, ao_frame=None, continuar
 
     frame_idx = 0
     inicio_relogio = time.monotonic()
+    completa = False  # so o fim do video completa; o contador de frames do arquivo pode exceder o real
     while continuar is None or continuar():
         success, frame = cap.read()
-        if not success: break
+        if not success:
+            completa = True
+            break
 
         res = analisador.processar(frame, frame_idx)
         frame_idx += 1
@@ -107,6 +117,7 @@ def executar_analise(video, cfg, pasta, ao_evento=None, ao_frame=None, continuar
             alertas.append((res.tempo, alerta))
             avisar("alerta", (res.tempo, alerta))
             corte(res.tempo, alerta)
+        rosto_ok.append(res.landmarks is not None and not res.calibrando and not res.rosto_virado)
         if guardar_quadros:
             resultados.append(compactar(res))
         if ao_frame:
@@ -122,14 +133,41 @@ def executar_analise(video, cfg, pasta, ao_evento=None, ao_frame=None, continuar
     for p in analisador.finalizar():
         avisar("atencao", p)
     analisador.close()
+
+    frases_voz = []
+    if extracao_voz:
+        if ao_etapa and extracao_voz.is_alive():
+            ao_etapa("Voz: concluindo a análise do áudio...")
+        frases_voz, erro_voz = extracao_voz.resultado()
+        duracao = frame_idx / fps
+        frases_voz = [f for f in frases_voz if f["inicio"] < duracao]  # analise interrompida
+        if erro_voz:
+            alertas.append((0.0, f"Emoções na voz indisponíveis: {erro_voz}"))
+            avisar("alerta", alertas[-1])
+        for f in frases_voz:
+            if f["emocao"] != "Neutro":
+                avisar("voz", f)
+            if guardar_quadros:  # a voz do frame aparece no player de revisao
+                for r in resultados[int(f["inicio"] * fps):int(f["fim"] * fps) + 1]:
+                    r.voz = voz_mod.rotulo(f)
+
+        def presenca(inicio, fim):
+            trecho = rosto_ok[int(inicio * fps):int(fim * fps) + 1]
+            return sum(trecho) / len(trecho) if trecho else 0.0
+        for p in incongruencias_voz(frases_voz, analisador.episodios, presenca):
+            analisador.atencao.pontos.append(p)
+            avisar("atencao", p)
+            corte(p["inicio"], f"Atencao {p['tipo']}")
+
     salvar_relatorio(os.path.join(pasta, "relatorio_emocoes.csv"), analisador.episodios, alertas,
-                     analisador.atencao.pontos)
+                     analisador.atencao.pontos, frases_voz)
     return {
         "data": datetime.now().isoformat(timespec="seconds"),
-        "fps": fps, "duracao": frame_idx / fps, "completa": total <= 0 or frame_idx >= total,
+        "fps": fps, "duracao": frame_idx / fps, "completa": completa,
         "episodios": analisador.episodios, "pontos": analisador.atencao.pontos,
         "tempos_piscadas": analisador.atencao.tempos_piscadas,
         "alertas": [list(a) for a in alertas],
+        "frases_voz": frases_voz,
         "detector": analisador.detector,
         "opcoes_detector": {k: cfg[k] for k in ("emocoes_pyfeat", "pyfeat_modelo", "pyfeat_pular")
                             if analisador.detector == facs.PYFEAT and k in cfg},
@@ -142,7 +180,7 @@ def executar_analise(video, cfg, pasta, ao_evento=None, ao_frame=None, continuar
 def resumir_perguntas(perguntas, analise, pasta):
     """Resumo por pergunta de uma analise concluida; grava relatorio_perguntas.csv."""
     resumo = resumo_perguntas(list(perguntas), analise["duracao"], analise["episodios"],
-                              analise["pontos"], analise["tempos_piscadas"])
+                              analise["pontos"], analise["tempos_piscadas"], analise.get("frases_voz"))
     salvar_resumo_perguntas(os.path.join(pasta, "relatorio_perguntas.csv"), resumo)
     return resumo
 
@@ -156,6 +194,8 @@ def descrever_evento(tipo, dado):
     if tipo == "alerta":
         t, texto = dado
         return f"[{formatar_tempo(t)}] {texto}", "alerta", t
+    if tipo == "voz":
+        return f"[{formatar_tempo(dado['inicio'])}] 🔊 Voz: {voz_mod.rotulo(dado)}", dado["emocao"], dado["inicio"]
     t, texto = dado
     return f"[{formatar_tempo(t)}] ❓ Pergunta: {texto or '-'}", "pergunta", t
 

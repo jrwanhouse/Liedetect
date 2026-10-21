@@ -242,6 +242,7 @@ class Resultado:
     novos_pontos: list = field(default_factory=list)   # pontos de atencao
     pontos_ativos: list = field(default_factory=list)  # descricoes dos pontos em curso
     rosto_virado: bool = False  # pose extrema: so as AUs de cabeca foram medidas
+    voz: str = ""               # emocao da frase falada neste instante (ex.: "Raiva 92%")
 
 
 def criar_detector():
@@ -711,6 +712,9 @@ def desenhar(frame, res):
                            COR_EMOCAO[emocao]))
         for descricao in res.pontos_ativos:
             linhas.append((f"Atencao: {descricao}", COR_ATENCAO))
+    if res.voz:
+        linhas.append((f"Voz: {res.voz}", COR_EMOCAO.get(res.voz.rsplit(" ", 1)[0], (255, 255, 255))))
+    if res.landmarks is not None:
         if res.aus:
             linhas.append(("AUs: " + " ".join(rotulo_au(n, a, res.malha) for n, a in sorted(res.aus.items())),
                            COR_AU_NEUTRA))
@@ -722,8 +726,9 @@ def desenhar(frame, res):
         cv2.putText(frame, texto, pos, fonte, escala, cor, 1, cv2.LINE_AA)
 
 
-def salvar_relatorio(caminho, episodios, alertas, pontos=()):
-    """Grava CSV (separador ;) com episodios de emocao, pontos de atencao e alertas (tempo, texto)."""
+def salvar_relatorio(caminho, episodios, alertas, pontos=(), frases_voz=()):
+    """Grava CSV (separador ;) com episodios de emocao, frases com emocao na voz, pontos de
+    atencao e alertas (tempo, texto)."""
     with open(caminho, "w", newline="", encoding="utf-8-sig") as f:
         wr = csv.writer(f, delimiter=";")
         wr.writerow([f"# {AVISO}"])
@@ -731,6 +736,10 @@ def salvar_relatorio(caminho, episodios, alertas, pontos=()):
         for ep in sorted(episodios, key=lambda e: e["inicio"]):
             wr.writerow(["emocao", formatar_tempo(ep["inicio"]), formatar_tempo(ep["fim"]),
                          f"{ep['fim'] - ep['inicio']:.2f}", ep["emocao"], ep["aus"]])
+        for f in frases_voz:
+            if f["emocao"] != "Neutro":
+                wr.writerow(["voz", formatar_tempo(f["inicio"]), formatar_tempo(f["fim"]),
+                             f"{f['fim'] - f['inicio']:.2f}", f"{f['emocao']} ({f['confianca']:.0%})", ""])
         for p in sorted(pontos, key=lambda p: p["inicio"]):
             wr.writerow(["atencao", formatar_tempo(p["inicio"]), formatar_tempo(p["fim"]),
                          f"{p['fim'] - p['inicio']:.2f}", f"{p['tipo']}: {p['descricao']}", ""])

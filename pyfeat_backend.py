@@ -11,14 +11,11 @@ Se o uso passar a ser comercial, o Py-Feat precisa ser reavaliado.
 """
 import csv
 import os
-import subprocess
 import sys
-from collections import deque
-
 
 from facs import AUS_PYFEAT, CALIBRACAO_SEGUNDOS, EMOCOES, PYFEAT, classificar_emocoes
 from malha68 import AnalisadorMalha68
-from processos import OPCOES_POPEN, encerrar
+from processos import rodar_worker
 
 PASTA = os.path.dirname(os.path.abspath(__file__))
 WORKER = os.path.join(PASTA, "pyfeat_worker.py")
@@ -67,30 +64,7 @@ def extrair(video, saida, python, modelo="v2", pular=1, espelhar=False, ao_progr
     cmd = [python, "-u", WORKER, video, saida, "--modelo", modelo, "--pular", str(pular)]
     if espelhar:
         cmd.append("--espelhar")
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            encoding="utf-8", errors="replace",
-                            env=dict(os.environ, PYTHONIOENCODING="utf-8"), **OPCOES_POPEN)
-    ultimas, erro = deque(maxlen=15), None
-    try:
-        for linha in proc.stdout:
-            if continuar is not None and not continuar():
-                raise AnaliseInterrompida("analise interrompida durante a extracao do Py-Feat")
-            linha = linha.strip()
-            if linha.startswith("PROGRESSO "):
-                feitos, total = map(int, linha.split()[1:3])
-                if ao_progresso:
-                    ao_progresso(feitos, total)
-            elif linha.startswith("ERRO "):
-                erro = linha[5:]
-            elif linha:
-                ultimas.append(linha)
-        proc.wait()
-    finally:
-        encerrar(proc)
-        proc.stdout.close()
-    if proc.returncode != 0 or erro or not os.path.exists(saida):
-        detalhe = "\n".join(ultimas)
-        raise RuntimeError(f"Py-Feat falhou: {erro or f'codigo {proc.returncode}'}" + (f"\n{detalhe}" if detalhe else ""))
+    rodar_worker(cmd, saida, "Py-Feat", ao_progresso, continuar, interrompida=AnaliseInterrompida)
 
 
 def carregar(caminho):

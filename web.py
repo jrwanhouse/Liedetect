@@ -34,6 +34,7 @@ import preferencias
 import projeto as proj_mod
 import pyfeat_backend
 import validacao
+import voz as voz_mod
 from analise import descrever_evento, executar_analise, resumir_perguntas, separar_resultados
 from atencao import AVISO, carregar_perguntas, linhas_resumo
 
@@ -87,6 +88,7 @@ def constantes():
         "modos_emocao": pyfeat_backend.MODOS_EMOCAO,
         "modelos_pyfeat": pyfeat_backend.MODELOS,
         "notas_detector": {"pyfeat": pyfeat_backend.NOTA_PYFEAT, "openface": openface_backend.NOTA_OPENFACE},
+        "nota_voz": voz_mod.NOTA_VOZ,
         "extensao": proj_mod.EXTENSAO,
     }
 
@@ -207,7 +209,8 @@ class AppWeb:
             "analise": None if not a else {
                 "fps": a["fps"], "duracao": a["duracao"], "completa": a["completa"], "data": a.get("data"),
                 "detector": a.get("detector", facs.MEDIAPIPE), "episodios": a["episodios"],
-                "pontos": a["pontos"], "tem_quadros": bool(proj.resultados)},
+                "pontos": a["pontos"], "frases_voz": a.get("frases_voz", []),
+                "tem_quadros": bool(proj.resultados)},
             "eventos": self._eventos(),
             "resumo": self._resumo(),
         }
@@ -233,7 +236,8 @@ class AppWeb:
         eventos = perguntas
         if a:
             eventos += ([("emocao", e) for e in a["episodios"]] + [("atencao", p) for p in a["pontos"]]
-                        + [("alerta", tuple(al)) for al in a["alertas"]])
+                        + [("alerta", tuple(al)) for al in a["alertas"]]
+                        + [("voz", f) for f in a.get("frases_voz", []) if f["emocao"] != "Neutro"])
         return sorted((item_evento(*ev) for ev in eventos), key=lambda i: i["tempo"])
 
     def _resumo(self):

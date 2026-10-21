@@ -12,6 +12,8 @@ AVISO = ("Pontos de atencao indicam variacao emocional ou de estresse para revis
          "NAO indicam mentira.")
 
 DURACAO_MICROEXPRESSAO = 0.5   # s
+EMOCOES_NEGATIVAS = {"Raiva", "Tristeza", "Medo", "Nojo", "Desprezo"}
+PRESENCA_MIN_ROSTO = 0.5       # fracao da frase com o rosto visivel para comparar rosto e voz
 JANELA_PISCADAS = 10.0         # s
 JANELA_REACAO = 3.0            # s apos a marcacao da pergunta
 MIN_PERGUNTAS_COMPARACAO = 3
@@ -114,6 +116,25 @@ class DetectorAtencao:
         return novos
 
 
+def incongruencias_voz(frases, episodios, presenca):
+    """Pontos "Incongruencia rosto/voz": frase com voz de emocao negativa (raiva, tristeza, medo,
+    nojo) enquanto o rosto, visivel, nao mostra nenhuma (neutro ou so felicidade/surpresa).
+
+    presenca(inicio, fim): fracao dos frames do trecho com o rosto visivel e medido.
+    """
+    pontos = []
+    for f in frases:
+        if f["emocao"] not in EMOCOES_NEGATIVAS or presenca(f["inicio"], f["fim"]) < PRESENCA_MIN_ROSTO:
+            continue
+        rosto = {e["emocao"] for e in episodios if e["inicio"] <= f["fim"] and e["fim"] >= f["inicio"]}
+        if rosto & EMOCOES_NEGATIVAS:
+            continue
+        como = "neutro" if not rosto else "com " + ", ".join(sorted(rosto))
+        pontos.append({"tipo": "Incongruencia rosto/voz", "inicio": f["inicio"], "fim": f["fim"],
+                       "descricao": f"voz com {f['emocao']} ({f['confianca']:.0%}) e rosto {como}"})
+    return pontos
+
+
 def _parse_tempo(texto):
     segundos = 0.0
     for parte in texto.strip().split(":"):
@@ -141,9 +162,11 @@ def carregar_perguntas(caminho):
     return sorted(perguntas)
 
 
-def resumo_perguntas(perguntas, duracao, episodios, pontos, tempos_piscadas):
+def resumo_perguntas(perguntas, duracao, episodios, pontos, tempos_piscadas, frases_voz=None):
     """Agrega emocoes, pontos de atencao e piscadas no trecho de cada pergunta
-    (da marcacao ate a proxima) e aponta as que destoam das demais perguntas."""
+    (da marcacao ate a proxima) e aponta as que destoam das demais perguntas.
+
+    frases_voz: frases com emocao na voz; None se a analise nao avaliou a voz."""
     perguntas = sorted(perguntas)
     resumo = []
     for i, (inicio, texto) in enumerate(perguntas):
@@ -159,6 +182,8 @@ def resumo_perguntas(perguntas, duracao, episodios, pontos, tempos_piscadas):
             "pontos_min": len(pts) / dur_min,
             "piscadas_min": sum(map(no_trecho, tempos_piscadas)) / dur_min,
             "reacao_imediata": reacao, "observacoes": [], "nota": "",
+            "voz": None if frases_voz is None else
+                   Counter(f["emocao"] for f in frases_voz if no_trecho(f["inicio"]) and f["emocao"] != "Neutro"),
         })
 
     if len(resumo) >= MIN_PERGUNTAS_COMPARACAO:
@@ -188,12 +213,13 @@ def salvar_resumo_perguntas(caminho, resumo):
         wr = csv.writer(f, delimiter=";")
         wr.writerow([f"# {AVISO}"])
         wr.writerow(["pergunta", "texto", "inicio", "fim", "emocoes", "reacao_imediata_3s",
-                     "pontos_de_atencao", "pontos_por_min", "piscadas_por_min", "observacoes"])
+                     "pontos_de_atencao", "pontos_por_min", "piscadas_por_min", "observacoes", "emocoes_voz"])
         for r in resumo:
             wr.writerow([r["numero"], r["texto"], formatar_tempo(r["inicio"]), formatar_tempo(r["fim"]),
                          formatar_contagem(r["emocoes"]), ", ".join(r["reacao_imediata"]) or "-",
                          formatar_contagem(r["pontos"]), f"{r['pontos_min']:.1f}",
-                         f"{r['piscadas_min']:.0f}", " | ".join(r["observacoes"]) or r["nota"]])
+                         f"{r['piscadas_min']:.0f}", " | ".join(r["observacoes"]) or r["nota"],
+                         "" if r.get("voz") is None else formatar_contagem(r["voz"])])
 
 
 def texto_ponto(p):
@@ -212,6 +238,8 @@ def linhas_resumo(resumo):
                  f" | Reação imediata (3 s): {', '.join(r['reacao_imediata']) or '-'}\n"
                  f"   Pontos de atenção: {formatar_contagem(r['pontos'])}"
                  f" | Piscadas: {r['piscadas_min']:.0f}/min")
+        if r.get("voz") is not None:
+            texto += f"\n   Voz: {formatar_contagem(r['voz'])}"
         if r["observacoes"]:
             texto += "\n   ▲ " + "; ".join(r["observacoes"])
         elif r["nota"]:
