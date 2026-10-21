@@ -184,6 +184,8 @@ if __name__ == "__main__":
                                           "ou, no modo terminal, a analisar")
     parser.add_argument("--terminal", action="store_true",
                         help="forca o modo terminal mesmo com ambiente grafico")
+    parser.add_argument("--web", action="store_true",
+                        help="abre a interface web no navegador (servidor local; veja web.py --help)")
     validacao_args = parser.add_argument_group("validacao FACS")
     validacao_args.add_argument("--exportar-validacao", metavar="PASTA",
                                 help="exporta amostra do --projeto para codificadores FACS")
@@ -200,7 +202,10 @@ if __name__ == "__main__":
         parser.error("--avaliar-validacao precisa da PASTA e de ao menos uma PLANILHA")
     if args.exportar_validacao or args.avaliar_validacao or args.aplicar_limiares:
         sys.exit(validacao_no_terminal(args))
-    if not args.terminal and verificar_suporte_grafico():
+    if args.web:
+        from web import rodar_modo_web
+        rodar_modo_web(prefs, args.config, projeto=args.projeto)
+    elif not args.terminal and verificar_suporte_grafico():
         from gui import rodar_modo_grafico
         rodar_modo_grafico(prefs, args.config, args.projeto)
     elif args.projeto:

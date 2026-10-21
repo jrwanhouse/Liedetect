@@ -5,9 +5,9 @@ from datetime import datetime
 
 import cv2
 
-from atencao import resumo_perguntas, salvar_resumo_perguntas
+from atencao import resumo_perguntas, salvar_resumo_perguntas, texto_ponto
 import facs
-from facs import AnalisadorFACS, compactar, salvar_relatorio
+from facs import AnalisadorFACS, compactar, formatar_tempo, salvar_relatorio
 from recortes import registrar_corte
 
 
@@ -145,6 +145,19 @@ def resumir_perguntas(perguntas, analise, pasta):
                               analise["pontos"], analise["tempos_piscadas"])
     salvar_resumo_perguntas(os.path.join(pasta, "relatorio_perguntas.csv"), resumo)
     return resumo
+
+
+def descrever_evento(tipo, dado):
+    """(texto, categoria de cor, tempo) de um evento da analise ou de uma pergunta."""
+    if tipo == "emocao":
+        return f"[{formatar_tempo(dado['inicio'])}] {dado['emocao']} — {dado['aus']}", dado["emocao"], dado["inicio"]
+    if tipo == "atencao":
+        return texto_ponto(dado), "atencao", dado["inicio"]
+    if tipo == "alerta":
+        t, texto = dado
+        return f"[{formatar_tempo(t)}] {texto}", "alerta", t
+    t, texto = dado
+    return f"[{formatar_tempo(t)}] ❓ Pergunta: {texto or '-'}", "pergunta", t
 
 
 def separar_resultados(dados):

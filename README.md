@@ -120,6 +120,7 @@ python -m unittest discover -s tests -v
 ```
 - `tests/test_aus.py`: cada AU isolada deve gerar só ela mesma. Cobre ainda AU6×AU7 no sorriso, AU25/26/27 pela abertura da boca, pálpebras (AU43/45/46, sem AU7 nem olhar falsos ao piscar), olhar (61–64), lado L/R, cabeça (51–58, sem AU53 falsa com a boca aberta), intensidade e coerência das tabelas com o FACS.
 - `tests/test_mediapipe.py`: filtro One-Euro, histerese, calibração só com frames em repouso (e limite de espera) e pose 3D (AU51–58 pela matriz, suspensão das AUs faciais com o rosto muito virado).
+- `tests/test_web.py`: a interface web pela API (criar, analisar, eventos ao vivo, resultados por frame, perguntas, vídeo com Range, envio de vídeo, configurações, parar análise).
 - `tests/test_validacao.py`: kappa, F1 e leitura das células. Fluxo completo: exportação cega, consenso com empates, falsos positivos detectados, limiar sugerido e aplicação.
 - `tests/test_gui.py`: a interface sem janela visível (criar, analisar, medidor de AUs, marcar perguntas, salvar, reabrir, trocar de projeto durante a análise, menu de validação) e a criação do detector **real** do MediaPipe numa thread do PySide6.
 - `tests/test_openface.py`: o detector OpenFace com um `FeatureExtraction` falso (progresso, frames a partir de 1, `success` 0, vídeo espelhado, erro, interrupção, reaproveitamento) e, se o OpenFace estiver instalado, com o OpenFace real (~15 s).
@@ -156,7 +157,24 @@ python main.py                                  # interface gráfica (ou termina
 python main.py --projeto caso01.liedetect       # abre o projeto na interface gráfica
 python main.py --terminal --projeto caso01.liedetect   # analisa o projeto no terminal e salva o resultado nele
 python main.py --terminal                       # modo terminal interativo, sem projeto
+python main.py --web                            # interface web no navegador (http://127.0.0.1:8765/)
 ```
+
+## 🌐 Interface web
+`python web.py` (ou `python main.py --web`) sobe um servidor local e abre o navegador com a **mesma interface** da versão gráfica: vídeo com as AUs desenhadas, medidor de AUs, linha do tempo, eventos, perguntas (F2, Delete, importar), resumo por pergunta, configurações, preferências e validação FACS. Usa só a biblioteca padrão do Python (nenhuma dependência nova) e os mesmos arquivos `.liedetect`, então um projeto criado na web abre na interface gráfica e vice-versa.
+
+```bash
+python web.py                         # http://127.0.0.1:8765/ ; projetos em projetos_web/
+python web.py --porta 9000 --pasta D:\casos --projeto caso01
+python web.py --host 0.0.0.0          # acessível pela rede local (sem login!)
+```
+
+- **Novo projeto:** envie o vídeo pelo navegador (ele é copiado para `projetos_web/videos/`) ou informe o caminho de um vídeo que já está neste computador.
+- **Player:** o vídeo toca no navegador, que só reproduz formatos como MP4 (H.264) e WebM. Outros formatos (AVI, alguns MKV) são analisados normalmente, mas precisam ser convertidos para revisar na web.
+- **Modo "Análise com áudio em tempo real":** o vídeo toca com áudio e a velocidade acompanha o ritmo da análise, como na interface gráfica. Se o navegador bloquear o áudio automático, clique na página.
+- **Atalhos:** Espaço (play/pausa), F2 (marcar pergunta), Delete (remover pergunta), Ctrl+O, Ctrl+S, Ctrl+Shift+S e Ctrl+,. O "Novo projeto" usa **Ctrl+Alt+N**, porque o navegador reserva o Ctrl+N.
+- **Link para um instante:** acrescente `#t=segundos` ao endereço (ex.: `http://127.0.0.1:8765/#t=95`) para abrir o player naquele ponto.
+- **Segurança:** por padrão só este computador acessa (`127.0.0.1`). Com `--host 0.0.0.0`, qualquer pessoa na rede pode ver e alterar os projetos, porque não há login. Um projeto fica aberto por vez no servidor, como na interface gráfica.
 
 ## 📁 Projetos
 Cada análise é um **projeto** (`.liedetect`), um arquivo JSON legível que guarda:

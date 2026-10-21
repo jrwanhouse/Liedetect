@@ -28,8 +28,8 @@ import projeto as proj_mod
 import openface_backend
 import pyfeat_backend
 import validacao
-from analise import executar_analise, resumir_perguntas, separar_resultados
-from atencao import AVISO, carregar_perguntas, linhas_resumo, texto_ponto
+from analise import descrever_evento, executar_analise, resumir_perguntas, separar_resultados
+from atencao import AVISO, carregar_perguntas, linhas_resumo
 import facs
 from facs import COR_ATENCAO, COR_EMOCAO, EMOCOES, desenhar, formatar_tempo
 
@@ -53,19 +53,6 @@ def cor_evento(categoria):
     if categoria in COR_EMOCAO:
         return bgr_qt(COR_EMOCAO[categoria])
     return CORES_EVENTO.get(categoria, QColor("#FFFFFF"))
-
-
-def descrever_evento(tipo, dado):
-    """(texto, categoria de cor, tempo) de um evento da analise ou de uma pergunta."""
-    if tipo == "emocao":
-        return f"[{formatar_tempo(dado['inicio'])}] {dado['emocao']} — {dado['aus']}", dado["emocao"], dado["inicio"]
-    if tipo == "atencao":
-        return texto_ponto(dado), "atencao", dado["inicio"]
-    if tipo == "alerta":
-        t, texto = dado
-        return f"[{formatar_tempo(t)}] {texto}", "alerta", t
-    t, texto = dado
-    return f"[{formatar_tempo(t)}] ❓ Pergunta: {texto or '-'}", "pergunta", t
 
 
 def para_qimage(frame):

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detector Forense</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/estilo.css">
+</head>
+<body>
+<nav class="menubar">
+  <div class="menu">
+    <button class="menu-titulo">Arquivo</button>
+    <div class="menu-itens">
+      <button data-acao="novo">Novo projeto...<span>Ctrl+Alt+N</span></button>
+      <button data-acao="abrir">Abrir projeto...<span>Ctrl+O</span></button>
+      <button data-acao="salvar">Salvar projeto<span>Ctrl+S</span></button>
+      <button data-acao="salvar_como">Salvar projeto como...<span>Ctrl+Shift+S</span></button>
+      <hr>
+      <button data-acao="configurar">Configurações do projeto...</button>
+      <button data-acao="preferencias">Preferências...<span>Ctrl+,</span></button>
+    </div>
+  </div>
+  <div class="menu">
+    <button class="menu-titulo">Validação FACS</button>
+    <div class="menu-itens">
+      <button data-acao="exportar_validacao">Exportar amostra para codificação...</button>
+      <button data-acao="avaliar_validacao">Avaliar codificação...</button>
+    </div>
+  </div>
+</nav>
+
+<main class="principal">
+  <section class="esquerda">
+    <div id="lbl-projeto" class="lbl-projeto">Nenhum projeto aberto</div>
+    <div id="area-video" class="area-video">
+      <div id="placa-video" class="placa-video">Crie um projeto (Ctrl+Alt+N) ou abra um existente (Ctrl+O).</div>
+      <div id="palco" class="palco" hidden>
+        <video id="video" preload="auto" playsinline></video>
+        <canvas id="sobreposicao"></canvas>
+      </div>
+    </div>
+    <div class="controles">
+      <button id="btn-play" disabled>▶ Play</button>
+      <span id="lbl-tempo">00:00 / 00:00</span>
+      <span class="estica"></span>
+      <span id="lbl-modo" class="lbl-modo"></span>
+    </div>
+    <canvas id="linha-tempo" class="linha-tempo"></canvas>
+    <div class="perguntas">
+      <input id="txt-pergunta" type="text" placeholder="Texto da pergunta (opcional)" disabled>
+      <button id="btn-marcar" disabled>Marcar pergunta (F2)</button>
+      <button id="btn-importar" disabled>Importar perguntas...</button>
+      <input id="arq-perguntas" type="file" accept=".csv,.txt,text/plain" hidden>
+    </div>
+    <label class="checkbox"><input id="chk-webcam" type="checkbox" disabled>
+      Vídeo de webcam (imagem espelhada) — corrigir lados das AUs</label>
+    <button id="btn-analisar" class="btn-analisar" disabled>Analisar</button>
+  </section>
+
+  <aside class="direita">
+    <div id="medidor" class="medidor">
+      <div class="medidor-titulo">SISTEMA FACS (AUs DETECTADAS)</div>
+      <div id="medidor-linhas"></div>
+      <div id="medidor-mensagem" class="medidor-mensagem">Sem análise</div>
+    </div>
+    <ul id="lista-eventos" class="lista" tabindex="0"></ul>
+    <div class="dica">Duplo clique: ir ao trecho · Delete: remover pergunta selecionada</div>
+    <div>Resumo por pergunta</div>
+    <ul id="lista-resumo" class="lista lista-resumo" tabindex="0"></ul>
+    <div id="aviso" class="aviso"></div>
+  </aside>
+</main>
+
+<footer id="status" class="status"></footer>
+
+<dialog id="dialogo" class="dialogo">
+  <form method="dialog" id="dialogo-form">
+    <h2 id="dialogo-titulo"></h2>
+    <div id="dialogo-corpo"></div>
+    <div id="dialogo-botoes" class="dialogo-botoes"></div>
+  </form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
