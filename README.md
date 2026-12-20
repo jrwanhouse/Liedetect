@@ -8,6 +8,7 @@ Facial AUs come from the 52 blendshapes of MediaPipe FaceLandmarker, and head AU
  * Detected: 1, 2, 4, 5, 6, 7, 9, 10, 12, 14, 15, 16, 17, 18, 20, 22, 23/24, 25, 26, 27, 28, 29, 30, 34, 43, 45, 46, 51–58, 61–64.
  * Not detectable (no signal in the model): 8, 11, 13, 19, 21, 31–33, 35–39, 41, 42, 44. AU24 cannot be distinguished from AU23 and is reported as AU23/24.
 Emotions based on EMFACS combinations (prototypes and variants by Ekman & Friesen), defined in EMOCOES in facs.py:
+
 | Emotion | Main combinations |
 |---|---|
 | Happiness | 6+12 |
